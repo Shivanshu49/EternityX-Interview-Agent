@@ -34,11 +34,11 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 # param -- we just leave room for it in `max_tokens`, which caps thinking and
 # response text together.
 #
-# The default is deliberately a model the configured endpoint actually serves.
-# An unknown name does not fail at startup, it fails on the first question with
+# The default is for Anthropic's own API. A gateway may not serve it, so gateway
+# deployments set LLM_MODEL explicitly (render.yaml does). An unknown name does not fail at startup, it fails on the first question with
 # a 503 from the gateway ("no available channel for model X"), so overriding
 # LLM_MODEL is only safe against a provider you know carries that model.
-DEFAULT_MODEL = os.getenv("LLM_MODEL", "claude-opus-5")
+DEFAULT_MODEL = os.getenv("LLM_MODEL", "claude-opus-5-6")
 
 # `medium`, not `low`. Sonnet 5 honours effort strictly at the low end: at `low`
 # it scopes its work tightly to what was asked, which is right for lookups and
@@ -494,6 +494,10 @@ def complete_json(
     degrades to a slightly less reliable path instead of a broken one.
     """
     request = _with_json_directive(payload, schema)
+    # Anthropic rejects constraints such as `minimum` and `minLength`, so the SDK
+    # helper moves them into descriptions. The prompt still states the full
+    # schema, and callers validate the result against their pydantic model.
+    wire_schema = anthropic.transform_schema(schema)
     messages = list(request["messages"])
     last_error: LLMError | None = None
 
@@ -504,7 +508,7 @@ def complete_json(
             max_tokens=max_tokens,
             output_config={
                 "effort": effort,
-                "format": {"type": "json_schema", "schema": schema},
+                "format": {"type": "json_schema", "schema": wire_schema},
             },
             system=request["system"],
             messages=messages,
@@ -518,6 +522,12 @@ def complete_json(
                 "Structured response hit max_tokens and is truncated -- raise "
                 "FEEDBACK_MAX_TOKENS."
             )
+        if stop_reason == "schema_enforcement_failed":
+            # Opus 5.6 returns this with HTTP 200 when its output never matched
+            # the schema. The content may be cut short, so discard it and resend
+            # the same request rather than parsing it or quoting it back.
+            last_error = LLMError("Structured response did not match the schema.")
+            continue
 
         text = _reject_non_model_response(_response_text(message))
         if not text:
