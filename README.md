@@ -138,7 +138,7 @@ which needs two variables rather than one:
 | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | your `sk-ant-…` key | your AgentRouter key |
 | `ANTHROPIC_BASE_URL` | unset | `https://agentrouter.org` |
-| `LLM_MODEL` | any Claude model | `claude-opus-5`, `claude-opus-4-8`, or `gpt-5.6-sol` |
+| `LLM_MODEL` | unset (`claude-opus-5-6`), or any Claude model | `claude-opus-5`, `claude-opus-4-8`, or `gpt-5.6-sol` |
 
 Setting the key without the base URL is the failure worth knowing about: the SDK
 sends a gateway key to `api.anthropic.com`, which rejects it. A model the

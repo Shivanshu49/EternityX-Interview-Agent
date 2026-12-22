@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import llm
+from app.models import AnswerEvaluation, Feedback
 
 
 SCHEMA = {
@@ -257,6 +258,38 @@ def test_truncation_is_reported_as_truncation():
     client = ScriptedClient('{"summary": "cut off', stop_reason="max_tokens")
     with pytest.raises(llm.LLMError, match="max_tokens"):
         llm.complete_json(PAYLOAD, SCHEMA, client=client)
+
+
+def test_schema_enforcement_failure_is_resent_unchanged():
+    """Opus 5.6 stops this way with HTTP 200; the partial output is discarded."""
+
+    class FailsOnce(ScriptedClient):
+        def create(self, **kwargs):
+            message = super().create(**kwargs)
+            if len(self.calls) == 1:
+                message.stop_reason = "schema_enforcement_failed"
+            return message
+
+    client = FailsOnce('{"summary": "discard me"}', json.dumps(VALID))
+    assert llm.complete_json(PAYLOAD, SCHEMA, client=client) == VALID
+    assert len(client.calls) == 2
+    assert client.calls[1]["messages"] == client.calls[0]["messages"]
+
+
+def test_persistent_schema_enforcement_failure_raises():
+    client = ScriptedClient(json.dumps(VALID), stop_reason="schema_enforcement_failed")
+    with pytest.raises(llm.LLMError):
+        llm.complete_json(PAYLOAD, SCHEMA, client=client)
+    assert len(client.calls) == 2
+
+
+@pytest.mark.parametrize("model", [AnswerEvaluation, Feedback])
+def test_wire_schema_has_no_constraints_anthropic_rejects(model):
+    client = ScriptedClient(json.dumps(VALID))
+    llm.complete_json(PAYLOAD, model.model_json_schema(), client=client)
+    wire = json.dumps(client.calls[0]["output_config"]["format"]["schema"])
+    for keyword in ("minimum", "maximum", "minLength", "maxLength"):
+        assert f'"{keyword}":' not in wire
 
 
 def test_empty_reply_is_reported_as_empty():
